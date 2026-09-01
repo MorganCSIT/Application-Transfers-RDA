@@ -501,6 +501,9 @@ config = RunConfig(
 ready = raw_upload is not None and (not enable_whitelist_transfer or mapping_upload is not None)
 run_clicked = st.button("Lancer l'ajustement", type="primary", disabled=not ready)
 
+if "main_downloads" not in st.session_state:
+    st.session_state.main_downloads = None
+
 if not ready:
     if raw_upload is None:
         st.warning("Chargez le fichier RDA brut pour activer le lancement.")
@@ -538,6 +541,14 @@ if run_clicked:
             status.update(label="Traitement terminé", state="complete", expanded=False)
             st.success(f"Fichiers créés dans : {result.output_dir}")
 
+            st.session_state.main_downloads = {
+                "zip_data": result.zip_path.read_bytes(),
+                "zip_name": result.zip_path.name,
+                "adjusted_data": result.adjusted_path.read_bytes(),
+                "adjusted_name": result.adjusted_path.name,
+                "output_dir": str(result.output_dir),
+            }
+
             col1, col2, col3, col4 = st.columns(4)
             col1.metric("Fichiers créés", len(result.files))
             col2.metric("Chevauchements", len(result.overlaps))
@@ -545,23 +556,6 @@ if run_clicked:
             col3.metric("Écarts CSV", mismatch_total)
             unmatched_ids = len(result.unique_mapping_issues)
             col4.metric("IDs non mappés", unmatched_ids)
-
-            with open(result.zip_path, "rb") as fh:
-                st.download_button(
-                    "Télécharger le ZIP complet",
-                    data=fh.read(),
-                    file_name=result.zip_path.name,
-                    mime="application/zip",
-                    type="primary",
-                )
-
-            with open(result.adjusted_path, "rb") as fh:
-                st.download_button(
-                    "Télécharger le RDA ajusté",
-                    data=fh.read(),
-                    file_name=result.adjusted_path.name,
-                    mime="application/octet-stream",
-                )
 
             tab_summary, tab_adjusted, tab_overlaps, tab_unmatched, tab_audit, tab_files = st.tabs(
                 ["Résumé", "Aperçu ajusté", "Chevauchements", "Mapping non trouvé", "Audit du dossier", "Fichiers"]
@@ -588,6 +582,21 @@ if run_clicked:
             with tab_files:
                 file_rows = [{"Fichier": str(p.relative_to(result.output_dir)), "Taille": p.stat().st_size} for p in result.files]
                 st.dataframe(file_rows, use_container_width=True, hide_index=True)
+
+
+main_downloads = st.session_state.main_downloads
+if main_downloads is not None:
+    st.success("Resultat principal pret au telechargement.")
+    st.caption("Copie creee par application : {}".format(main_downloads["output_dir"]))
+    col_zip, col_rda = st.columns(2)
+    with col_zip:
+        main_zip_clicked = st.download_button("Telecharger le ZIP complet", data=main_downloads["zip_data"], file_name=main_downloads["zip_name"], mime="application/zip", type="primary", use_container_width=True, key="download_main_zip")
+        if main_zip_clicked:
+            st.success("Telechargement envoye au dossier Telechargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier. Copie application : {}".format(main_downloads["output_dir"]))
+    with col_rda:
+        adjusted_clicked = st.download_button("Telecharger le RDA ajuste", data=main_downloads["adjusted_data"], file_name=main_downloads["adjusted_name"], use_container_width=True, key="download_adjusted_file")
+        if adjusted_clicked:
+            st.success("Telechargement envoye au dossier Telechargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier.")
 
 st.divider()
 with st.expander("Transfert avec fichier préparé", expanded=False):
@@ -624,7 +633,7 @@ with st.expander("Transfert avec fichier préparé", expanded=False):
             st.error("Impossible de créer le package.")
             st.exception(exc)
         else:
-            st.download_button(
+            prepared_zip_clicked = st.download_button(
                 "Télécharger le ZIP d'import Nexus",
                 data=package_zip,
                 file_name=package_zip_name,
@@ -632,6 +641,8 @@ with st.expander("Transfert avec fichier préparé", expanded=False):
                 type="primary",
                 key="download_nexus_package",
             )
+            if prepared_zip_clicked:
+                st.success("Téléchargement envoyé au dossier Téléchargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier.")
     else:
         missing_package_inputs = []
         if package_mapping_upload is None:

@@ -23,6 +23,8 @@ hiddenimports += collect_submodules("webview")
 hiddenimports += [
     "openpyxl",
     "xlsxwriter",
+    "tkinter",
+    "tkinter.filedialog",
 ]
 
 

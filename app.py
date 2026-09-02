@@ -66,10 +66,39 @@ def save_template_to_downloads(template_path: Path) -> Path:
     return destination
 
 
-def save_bytes_next_to_app(data: bytes, filename: str) -> Path:
-    """Save generated desktop-app output beside the executable."""
-    APP_HOME.mkdir(parents=True, exist_ok=True)
-    destination = available_output_path(APP_HOME, filename)
+def save_bytes_with_dialog(data: bytes, filename: str) -> Path | None:
+    """Ask desktop users where to save generated output."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    downloads_dir = Path.home() / "Downloads"
+    initial_dir = downloads_dir if downloads_dir.is_dir() else Path.home()
+    suffix = Path(filename).suffix
+    filetypes = (
+        [("Fichier ZIP", "*.zip"), ("Tous les fichiers", "*.*")]
+        if suffix.lower() == ".zip"
+        else [("Tous les fichiers", "*.*")]
+    )
+
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    root.update()
+    try:
+        selected = filedialog.asksaveasfilename(
+            parent=root,
+            title="Enregistrer le fichier",
+            initialdir=str(initial_dir),
+            initialfile=filename,
+            defaultextension=suffix,
+            filetypes=filetypes,
+        )
+    finally:
+        root.destroy()
+
+    if not selected:
+        return None
+    destination = Path(selected)
     destination.write_bytes(data)
     return destination
 
@@ -598,9 +627,19 @@ if main_downloads is not None:
     st.caption("Copie creee par application : {}".format(main_downloads["output_dir"]))
     col_zip, col_rda = st.columns(2)
     with col_zip:
-        main_zip_clicked = st.download_button("Telecharger le ZIP complet", data=main_downloads["zip_data"], file_name=main_downloads["zip_name"], mime="application/zip", type="primary", use_container_width=True, key="download_main_zip")
-        if main_zip_clicked:
-            st.success("Telechargement envoye au dossier Telechargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier. Copie application : {}".format(main_downloads["output_dir"]))
+        if DESKTOP_MODE:
+            if st.button("Télécharger le ZIP complet", type="primary", use_container_width=True, key="save_main_zip"):
+                try:
+                    saved_main_zip = save_bytes_with_dialog(main_downloads["zip_data"], main_downloads["zip_name"])
+                except Exception as exc:
+                    st.error(f"Impossible d'enregistrer le ZIP : {exc}")
+                else:
+                    if saved_main_zip is not None:
+                        st.success(f"ZIP enregistré dans : {saved_main_zip}")
+        else:
+            main_zip_clicked = st.download_button("Télécharger le ZIP complet", data=main_downloads["zip_data"], file_name=main_downloads["zip_name"], mime="application/zip", type="primary", use_container_width=True, key="download_main_zip")
+            if main_zip_clicked:
+                st.success("Téléchargement envoyé au dossier Téléchargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier. Copie application : {}".format(main_downloads["output_dir"]))
     with col_rda:
         adjusted_clicked = st.download_button("Telecharger le RDA ajuste", data=main_downloads["adjusted_data"], file_name=main_downloads["adjusted_name"], use_container_width=True, key="download_adjusted_file")
         if adjusted_clicked:
@@ -644,12 +683,13 @@ with st.expander("Transfert avec fichier préparé", expanded=False):
             if DESKTOP_MODE:
                 if st.button("Enregistrer le ZIP d'import Nexus", type="primary", key="save_nexus_package"):
                     try:
-                        saved_package_path = save_bytes_next_to_app(package_zip, package_zip_name)
+                        saved_package_path = save_bytes_with_dialog(package_zip, package_zip_name)
                     except Exception as exc:
                         st.error(f"Impossible d'enregistrer le ZIP : {exc}")
                     else:
-                        st.success(f"ZIP enregistré à côté de l'application : {saved_package_path}")
-                st.caption(f"Le ZIP sera enregistré dans : {APP_HOME}")
+                        if saved_package_path is not None:
+                            st.success(f"ZIP enregistré dans : {saved_package_path}")
+                st.caption("Une fenêtre vous demandera où enregistrer le ZIP.")
             else:
                 prepared_zip_clicked = st.download_button(
                     "Télécharger le ZIP d'import Nexus",

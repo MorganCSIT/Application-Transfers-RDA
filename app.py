@@ -66,6 +66,14 @@ def save_template_to_downloads(template_path: Path) -> Path:
     return destination
 
 
+def save_bytes_next_to_app(data: bytes, filename: str) -> Path:
+    """Save generated desktop-app output beside the executable."""
+    APP_HOME.mkdir(parents=True, exist_ok=True)
+    destination = available_output_path(APP_HOME, filename)
+    destination.write_bytes(data)
+    return destination
+
+
 def load_import_upload(import_file) -> pd.DataFrame:
     data = import_file.getvalue()
     suffix = Path(import_file.name).suffix.lower()
@@ -633,16 +641,26 @@ with st.expander("Transfert avec fichier préparé", expanded=False):
             st.error("Impossible de créer le package.")
             st.exception(exc)
         else:
-            prepared_zip_clicked = st.download_button(
-                "Télécharger le ZIP d'import Nexus",
-                data=package_zip,
-                file_name=package_zip_name,
-                mime="application/zip",
-                type="primary",
-                key="download_nexus_package",
-            )
-            if prepared_zip_clicked:
-                st.success("Téléchargement envoyé au dossier Téléchargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier.")
+            if DESKTOP_MODE:
+                if st.button("Enregistrer le ZIP d'import Nexus", type="primary", key="save_nexus_package"):
+                    try:
+                        saved_package_path = save_bytes_next_to_app(package_zip, package_zip_name)
+                    except Exception as exc:
+                        st.error(f"Impossible d'enregistrer le ZIP : {exc}")
+                    else:
+                        st.success(f"ZIP enregistré à côté de l'application : {saved_package_path}")
+                st.caption(f"Le ZIP sera enregistré dans : {APP_HOME}")
+            else:
+                prepared_zip_clicked = st.download_button(
+                    "Télécharger le ZIP d'import Nexus",
+                    data=package_zip,
+                    file_name=package_zip_name,
+                    mime="application/zip",
+                    type="primary",
+                    key="download_nexus_package",
+                )
+                if prepared_zip_clicked:
+                    st.success("Téléchargement envoyé au dossier Téléchargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier.")
     else:
         missing_package_inputs = []
         if package_mapping_upload is None:

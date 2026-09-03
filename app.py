@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 import zipfile
@@ -74,11 +75,12 @@ def save_bytes_with_dialog(data: bytes, filename: str) -> Path | None:
     downloads_dir = Path.home() / "Downloads"
     initial_dir = downloads_dir if downloads_dir.is_dir() else Path.home()
     suffix = Path(filename).suffix
-    filetypes = (
-        [("Fichier ZIP", "*.zip"), ("Tous les fichiers", "*.*")]
-        if suffix.lower() == ".zip"
-        else [("Tous les fichiers", "*.*")]
-    )
+    filetypes_by_suffix = {
+        ".zip": [("Fichier ZIP", "*.zip")],
+        ".xlsx": [("Classeur Excel", "*.xlsx")],
+        ".csv": [("Fichier CSV", "*.csv")],
+    }
+    filetypes = [*filetypes_by_suffix.get(suffix.lower(), []), ("Tous les fichiers", "*.*")]
 
     root = tk.Tk()
     root.withdraw()
@@ -541,6 +543,9 @@ run_clicked = st.button("Lancer l'ajustement", type="primary", disabled=not read
 if "main_downloads" not in st.session_state:
     st.session_state.main_downloads = None
 
+if "nexus_package_download" not in st.session_state:
+    st.session_state.nexus_package_download = None
+
 if not ready:
     if raw_upload is None:
         st.warning("Chargez le fichier RDA brut pour activer le lancement.")
@@ -641,9 +646,21 @@ if main_downloads is not None:
             if main_zip_clicked:
                 st.success("Téléchargement envoyé au dossier Téléchargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier. Copie application : {}".format(main_downloads["output_dir"]))
     with col_rda:
-        adjusted_clicked = st.download_button("Telecharger le RDA ajuste", data=main_downloads["adjusted_data"], file_name=main_downloads["adjusted_name"], use_container_width=True, key="download_adjusted_file")
-        if adjusted_clicked:
-            st.success("Telechargement envoye au dossier Telechargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier.")
+        if DESKTOP_MODE:
+            if st.button("Enregistrer le RDA ajusté", use_container_width=True, key="save_adjusted_file"):
+                try:
+                    saved_adjusted = save_bytes_with_dialog(
+                        main_downloads["adjusted_data"], main_downloads["adjusted_name"]
+                    )
+                except Exception as exc:
+                    st.error(f"Impossible d'enregistrer le RDA ajusté : {exc}")
+                else:
+                    if saved_adjusted is not None:
+                        st.success(f"RDA ajusté enregistré dans : {saved_adjusted}")
+        else:
+            adjusted_clicked = st.download_button("Télécharger le RDA ajusté", data=main_downloads["adjusted_data"], file_name=main_downloads["adjusted_name"], use_container_width=True, key="download_adjusted_file")
+            if adjusted_clicked:
+                st.success("Téléchargement envoyé au dossier Téléchargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier.")
 
 st.divider()
 with st.expander("Transfert avec fichier préparé", expanded=False):
@@ -666,8 +683,23 @@ with st.expander("Transfert avec fichier préparé", expanded=False):
     package_oe_label = st.selectbox("OE cible pour l'import", list(OE_MAP.keys()), index=list(OE_MAP.keys()).index(entite_oe), key="package_oe")
     package_name = st.text_input("Nom du ZIP", value="nexus_import_package", key="package_name")
     package_ready = package_mapping_upload is not None and package_import_upload is not None
-
+    package_input_signature = None
     if package_ready:
+        signature = hashlib.sha256()
+        signature.update(package_mapping_upload.getvalue())
+        signature.update(package_import_upload.getvalue())
+        signature.update(package_oe_label.encode("utf-8"))
+        signature.update(package_name.encode("utf-8"))
+        package_input_signature = signature.hexdigest()
+
+    create_package_clicked = st.button(
+        "Créer les fichiers du package",
+        type="primary",
+        disabled=not package_ready,
+        key="create_nexus_package",
+    )
+
+    if create_package_clicked:
         try:
             package_zip, package_zip_name = build_nexus_package_zip(
                 mapping_file=package_mapping_upload,
@@ -677,31 +709,51 @@ with st.expander("Transfert avec fichier préparé", expanded=False):
                 package_name=package_name,
             )
         except Exception as exc:
+            st.session_state.nexus_package_download = None
             st.error("Impossible de créer le package.")
             st.exception(exc)
         else:
-            if DESKTOP_MODE:
-                if st.button("Enregistrer le ZIP d'import Nexus", type="primary", key="save_nexus_package"):
-                    try:
-                        saved_package_path = save_bytes_with_dialog(package_zip, package_zip_name)
-                    except Exception as exc:
-                        st.error(f"Impossible d'enregistrer le ZIP : {exc}")
-                    else:
-                        if saved_package_path is not None:
-                            st.success(f"ZIP enregistré dans : {saved_package_path}")
-                st.caption("Une fenêtre vous demandera où enregistrer le ZIP.")
-            else:
-                prepared_zip_clicked = st.download_button(
-                    "Télécharger le ZIP d'import Nexus",
-                    data=package_zip,
-                    file_name=package_zip_name,
-                    mime="application/zip",
-                    type="primary",
-                    key="download_nexus_package",
-                )
-                if prepared_zip_clicked:
-                    st.success("Téléchargement envoyé au dossier Téléchargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier.")
-    else:
+            st.session_state.nexus_package_download = {
+                "zip_data": package_zip,
+                "zip_name": package_zip_name,
+                "input_signature": package_input_signature,
+            }
+            st.success("Les fichiers du package sont prêts. Vous pouvez maintenant enregistrer le ZIP.")
+
+    package_download = st.session_state.nexus_package_download
+    if package_download is not None and package_download["input_signature"] != package_input_signature:
+        st.session_state.nexus_package_download = None
+        package_download = None
+
+    if package_download is not None:
+        st.markdown("#### Package généré")
+        st.caption(f"Fichier prêt : {package_download['zip_name']}")
+        if DESKTOP_MODE:
+            if st.button("Enregistrer le ZIP d'import Nexus", type="primary", key="save_nexus_package"):
+                try:
+                    saved_package_path = save_bytes_with_dialog(
+                        package_download["zip_data"], package_download["zip_name"]
+                    )
+                except Exception as exc:
+                    st.error(f"Impossible d'enregistrer le ZIP : {exc}")
+                else:
+                    if saved_package_path is not None:
+                        st.success(f"ZIP enregistré dans : {saved_package_path}")
+            st.caption("Une fenêtre Windows vous demandera où enregistrer le ZIP.")
+        else:
+            prepared_zip_clicked = st.download_button(
+                "Télécharger le ZIP d'import Nexus",
+                data=package_download["zip_data"],
+                file_name=package_download["zip_name"],
+                mime="application/zip",
+                type="primary",
+                key="download_nexus_package",
+            )
+            if prepared_zip_clicked:
+                st.success("Téléchargement envoyé au dossier Téléchargements de votre navigateur. Appuyez sur Ctrl+J pour afficher le fichier.")
+
+    if not package_ready:
+        st.session_state.nexus_package_download = None
         missing_package_inputs = []
         if package_mapping_upload is None:
             missing_package_inputs.append("fichier de mapping")
